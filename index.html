@@ -19,13 +19,17 @@ li{display:grid;grid-template-columns:6rem 1fr auto;gap:.5rem;background:var(--c
 ul{list-style:none;padding:0}
 .ort{font-weight:800;font-size:1.15rem}
 li.fertig{background:var(--ok);color:#fff}
+#rahmen{height:14rem;overflow:hidden;display:flex;align-items:center;border-radius:8px}
+#kamera{width:100%;flex:none}
+#go{background:var(--ok);font-size:1.3rem;padding:1.1rem}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <h1 id="titel">Lieferschein laden</h1>
 <div id="meldung" role="status" hidden></div>
-<div id="kamera"></div>
+<div id="rahmen" hidden><div id="kamera"></div></div>
+<button id="go" hidden>Jetzt scannen</button>
 <button id="stopp" class="zweit" hidden>Kamera schliessen</button>
 
 <section id="start">
@@ -47,7 +51,7 @@ li.fertig{background:var(--ok);color:#fff}
 <script>
 const BUERO_MAIL = ''; // hier die E-Mail des Büros eintragen
 const $ = id => document.getElementById(id);
-let auftrag = null, scanner = null, ton = null, letzter = '', zuletzt = 0;
+let auftrag = null, scanner = null, ton = null, bereit = false;
 try { auftrag = JSON.parse(localStorage.getItem('auftrag')); } catch (e) {}
 
 function speichern() {
@@ -113,7 +117,13 @@ function pruefe(code) {
   melde(offen().length ? code + ': ' + p.ist + ' von ' + p.soll : 'Alles gefunden. Jetzt abschliessen.', true);
 }
 
+function scharf(an) {
+  bereit = an;
+  $('go').textContent = an ? 'Suche Code …' : 'Jetzt scannen';
+}
 async function stopp() {
+  scharf(false);
+  $('rahmen').hidden = $('go').hidden = true;
   if (!scanner) return;
   const s = scanner; scanner = null;
   try { await s.stop(); s.clear(); } catch (e) {}
@@ -123,8 +133,16 @@ async function kamera(beiTreffer) {
   await stopp();
   try {
     scanner = new Html5Qrcode('kamera');
-    $('stopp').hidden = false;
-    await scanner.start({facingMode: 'environment'}, {fps: 10}, beiTreffer);
+    $('rahmen').hidden = $('stopp').hidden = false;
+    await scanner.start({facingMode: 'environment'}, {
+      fps: 10,
+      qrbox: (w, h) => ({width: Math.floor(Math.min(w * .9, 340)), height: Math.floor(Math.min(h * .9, 220))})
+    }, t => {
+      if (!bereit) return;
+      scharf(false);
+      beiTreffer(t);
+    });
+    $('go').hidden = false;
   } catch (e) {
     stopp(); melde('Kamera nicht verfügbar. Zugriff erlauben und die Seite über https öffnen.', false);
   }
@@ -132,12 +150,8 @@ async function kamera(beiTreffer) {
 
 $('qr').onclick = () => kamera(t => { stopp(); laden(t); });
 $('laden').onclick = () => laden($('text').value);
-$('kam').onclick = () => kamera(t => {
-  const jetzt = Date.now();
-  // Gleicher Code zählt erst wieder, wenn er kurz aus dem Bild war
-  if (t !== letzter || jetzt - zuletzt > 1200) pruefe(t);
-  letzter = t; zuletzt = jetzt;
-});
+$('kam').onclick = () => kamera(pruefe);
+$('go').onclick = () => scharf(true);
 $('stopp').onclick = stopp;
 $('code').onkeydown = e => {
   if (e.key === 'Enter') { pruefe(e.target.value); e.target.value = ''; }
