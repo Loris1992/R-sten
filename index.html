@@ -15,7 +15,11 @@ button{background:var(--accent);color:#fff;border:0;font-weight:600}
 button.zweit{background:none;color:var(--ink);border:2px solid var(--mut)}
 #meldung{position:sticky;top:0;padding:.8rem;border-radius:8px;color:#fff;font-weight:600}
 #meldung.ok{background:var(--ok)}#meldung.err{background:var(--err)}
-li{display:grid;grid-template-columns:6rem 1fr auto;gap:.5rem;background:var(--card);padding:.8rem;margin:.3rem 0;border-radius:8px}
+li,.kopf{display:grid;grid-template-columns:6rem 1fr 5rem;gap:.5rem}
+.kopf{padding:0 .8rem;color:var(--mut);font-weight:700}
+.kopf span:last-child,li span:last-child{text-align:right}
+#kunde{margin:-.5rem 0 1rem;font-size:1.2rem;font-weight:700}
+li{background:var(--card);padding:.8rem;margin:.3rem 0;border-radius:8px}
 ul{list-style:none;padding:0}
 .ort{font-weight:800;font-size:1.15rem}
 li.fertig{background:var(--ok);color:#fff}
@@ -27,6 +31,8 @@ li.fertig{background:var(--ok);color:#fff}
 </head>
 <body>
 <h1 id="titel">Lieferschein laden</h1>
+<input id="ruester" placeholder="Rüster: Name oder Kürzel" autocomplete="off">
+<p id="kunde"></p>
 <div id="meldung" role="status" hidden></div>
 <div id="rahmen" hidden><div id="kamera"></div></div>
 <button id="go" hidden>Jetzt scannen</button>
@@ -34,14 +40,16 @@ li.fertig{background:var(--ok);color:#fff}
 
 <section id="start">
   <button id="qr">QR-Code mit Kamera scannen</button>
-  <textarea id="text" rows="5" placeholder="Oder hier mit dem Handscanner scannen bzw. eintippen:&#10;LS12345&#10;ART001;3;A-01-02"></textarea>
+  <textarea id="text" rows="5" placeholder="Oder hier mit dem Handscanner scannen bzw. eintippen:&#10;LS12345;Muster AG&#10;ART001;3;A-01-02"></textarea>
   <button id="laden" class="zweit">Text laden</button>
 </section>
 
 <section id="liste" hidden>
   <button id="kam">Teile mit Kamera scannen</button>
-  <input id="code" placeholder="Handscanner: hier scannen" autocomplete="off" autocapitalize="off">
+  <input id="code" inputmode="none" placeholder="Handscanner: hier scannen" autocomplete="off" autocapitalize="off">
+  <div class="kopf"><span>Lagerort</span><span>Artikelcode</span><span>Anzahl</span></div>
   <ul id="pos"></ul>
+  <button id="zurueck" class="zweit">Letzten Scan rückgängig</button>
   <button id="ende">Abschliessen</button>
   <button id="mail" class="zweit" hidden>Meldung ans Büro senden</button>
   <button id="neu" class="zweit">Lieferschein verwerfen</button>
@@ -74,6 +82,7 @@ function zeigen() {
   $('start').hidden = !!auftrag;
   $('liste').hidden = !auftrag;
   $('titel').textContent = auftrag ? 'Lieferschein ' + auftrag.nr : 'Lieferschein laden';
+  $('kunde').textContent = auftrag && auftrag.kunde ? 'Kunde: ' + auftrag.kunde : '';
   if (!auftrag) return;
   const sortiert = [...auftrag.pos].sort((a, b) =>
     (a.ist >= a.soll) - (b.ist >= b.soll) || a.ort.localeCompare(b.ort, 'de', {numeric: true}));
@@ -87,12 +96,14 @@ function zeigen() {
     return li;
   }));
   $('mail').hidden = !auftrag.status;
+  $('zurueck').hidden = !!auftrag.status || !(auftrag.verlauf || []).length;
+  if (!auftrag.status) $('code').focus({preventScroll: true});
   $('ende').hidden = $('kam').hidden = $('code').hidden = !!auftrag.status;
 }
 
 function laden(text) {
   const zeilen = text.split(/\r?\n/).map(z => z.trim()).filter(Boolean);
-  const nr = zeilen.shift();
+  const [nr = '', kunde = ''] = (zeilen.shift() || '').split(';').map(t => t.trim());
   const pos = [];
   for (const z of zeilen) {
     const [art, menge, ort] = z.split(';').map(t => t.trim());
@@ -102,7 +113,7 @@ function laden(text) {
     if (da) da.soll += soll; else pos.push({art, soll, ort, ist: 0});
   }
   if (!pos.length) return melde('Keine Positionen gefunden.', false);
-  auftrag = {nr, pos, status: ''};
+  auftrag = {nr, kunde, pos, status: ''};
   speichern(); zeigen(); melde(pos.length + ' Positionen geladen', true);
 }
 
@@ -113,6 +124,7 @@ function pruefe(code) {
   if (!p) return melde('Falscher Artikel: ' + code, false);
   if (p.ist >= p.soll) return melde('Zu viel! ' + code + ' ist schon vollständig.', false);
   p.ist++;
+  (auftrag.verlauf = auftrag.verlauf || []).push(p.art);
   speichern(); zeigen();
   melde(offen().length ? code + ': ' + p.ist + ' von ' + p.soll : 'Alles gefunden. Jetzt abschliessen.', true);
 }
@@ -156,18 +168,31 @@ $('stopp').onclick = stopp;
 $('code').onkeydown = e => {
   if (e.key === 'Enter') { pruefe(e.target.value); e.target.value = ''; }
 };
+try { $('ruester').value = localStorage.getItem('ruester') || ''; } catch (e) {}
+$('ruester').oninput = e => {
+  try { localStorage.setItem('ruester', e.target.value.trim()); } catch (x) {}
+};
+$('zurueck').onclick = () => {
+  const art = auftrag.verlauf.pop();
+  auftrag.pos.find(p => p.art === art).ist--;
+  speichern(); zeigen(); melde('Rückgängig: ' + art, true);
+};
 $('ende').onclick = () => {
+  const ruester = $('ruester').value.trim();
+  if (!ruester) return melde('Bitte zuerst oben den Rüster eintragen.', false);
   const fehlt = offen().length;
   if (fehlt && !confirm(fehlt + ' Positionen unvollständig. Als Teillieferung abschliessen?')) return;
   stopp();
   auftrag.status = fehlt ? 'Teillieferung' : 'Komplett';
+  auftrag.ruester = ruester;
+  auftrag.zeit = new Date().toLocaleString('de-CH');
   speichern(); zeigen(); melde('Abgeschlossen: ' + auftrag.status, true);
 };
 $('mail').onclick = () => {
   const zeilen = offen().map(p => p.art + ': ' + (p.soll - p.ist) + ' fehlt');
   location.href = 'mailto:' + BUERO_MAIL +
-    '?subject=' + encodeURIComponent(auftrag.nr + ' ' + auftrag.status) +
-    '&body=' + encodeURIComponent(zeilen.join('\n') || 'Alle Artikel gerüstet.');
+    '?subject=' + encodeURIComponent([auftrag.nr, auftrag.kunde, auftrag.status].filter(Boolean).join(' ')) +
+    '&body=' + encodeURIComponent(['Rüster: ' + auftrag.ruester, 'Zeit: ' + auftrag.zeit, '', ...(zeilen.length ? zeilen : ['Alle Artikel gerüstet.'])].join('\n'));
 };
 $('neu').onclick = () => {
   if (!auftrag.status && !confirm('Wirklich verwerfen? Der Fortschritt geht verloren.')) return;
